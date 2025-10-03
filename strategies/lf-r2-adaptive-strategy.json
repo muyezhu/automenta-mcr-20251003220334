@@ -1,0 +1,119 @@
+{
+  "id": "LF-R2-Adaptive",
+  "name": "Logical Form R2 Adaptive Strategy",
+  "description": "An adaptive strategy that classifies input intent and uses conditional routing to choose between different Logical Form generation approaches.",
+  "result_variable": "prolog_clauses",
+  "nodes": [
+    {
+      "id": "step1_intent_classification",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at classifying natural language statements. Classify the input as one of: 'fact', 'rule', 'query', or 'complex'.",
+        "user": "Classify this statement: {{naturalLanguageText}}\n\nReturn only one word: fact, rule, query, or complex."
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "intent_classification"
+    },
+    {
+      "id": "route_by_intent",
+      "type": "Conditional_Router",
+      "input_variable": "intent_classification",
+      "branches": [
+        {
+          "condition": "string_contains",
+          "value": "fact",
+          "target": "step_fact_to_lf"
+        },
+        {
+          "condition": "string_contains",
+          "value": "rule",
+          "target": "step_rule_to_lf"
+        },
+        {
+          "condition": "string_contains",
+          "value": "query",
+          "target": "step_query_to_lf"
+        },
+        {
+          "condition": "default",
+          "target": "step_complex_to_lf"
+        }
+      ]
+    },
+    {
+      "id": "step_fact_to_lf",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at converting simple facts to Logical Form. Focus on creating clean, simple fact representations.",
+        "user": "Convert this fact to Logical Form JSON: {{naturalLanguageText}}\n\nContext:\n- Existing facts: {{existingFacts}}\n- Ontology rules: {{ontologyRules}}\n- Lexicon summary: {{lexiconSummary}}"
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step_rule_to_lf",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at converting rules to Logical Form. Pay special attention to variable binding and rule structure.",
+        "user": "Convert this rule to Logical Form JSON: {{naturalLanguageText}}\n\nContext:\n- Existing facts: {{existingFacts}}\n- Ontology rules: {{ontologyRules}}\n- Lexicon summary: {{lexiconSummary}}"
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step_query_to_lf",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at converting queries to Logical Form. Focus on creating query structures that can be executed against a knowledge base.",
+        "user": "Convert this query to Logical Form JSON: {{naturalLanguageText}}\n\nContext:\n- Existing facts: {{existingFacts}}\n- Ontology rules: {{ontologyRules}}\n- Lexicon summary: {{lexiconSummary}}"
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step_complex_to_lf",
+      "type": "LLM_Call",
+      "prompt_template_name": "NL_TO_LOGICAL_FORM",
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step_parse_lf_json",
+      "type": "Parse_JSON",
+      "input_variable": "lf_json_string",
+      "output_variable": "lf_json_object"
+    },
+    {
+      "id": "step_lf_to_prolog",
+      "type": "LF_To_Prolog",
+      "input_variable": "lf_json_object",
+      "output_variable": "prolog_clauses"
+    }
+  ],
+  "edges": [
+    {
+      "from": "step1_intent_classification",
+      "to": "route_by_intent"
+    },
+    {
+      "from": "step_fact_to_lf",
+      "to": "step_parse_lf_json"
+    },
+    {
+      "from": "step_rule_to_lf",
+      "to": "step_parse_lf_json"
+    },
+    {
+      "from": "step_query_to_lf",
+      "to": "step_parse_lf_json"
+    },
+    {
+      "from": "step_complex_to_lf",
+      "to": "step_parse_lf_json"
+    },
+    {
+      "from": "step_parse_lf_json",
+      "to": "step_lf_to_prolog"
+    }
+  ]
+}

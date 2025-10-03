@@ -14,6 +14,166 @@ const { MCRError, ErrorCodes } = require('./errors');
 // const { MCRError, ErrorCodes } = require('./errors');
 
 /**
+ * Converts a Logical Form (LF) JSON object into Prolog clauses.
+ * LF is a direct, 1-to-1 JSON representation of Prolog terms.
+ * @param {object | object[]} lfJson - The LF JSON data, can be a single LF object or an array of LF objects.
+ * @param {string} [strategyName='UnknownStrategy'] - The name of the strategy, for logging purposes.
+ * @returns {string[]} An array of Prolog clause strings.
+ * @throws {MCRError} If the LF JSON structure is invalid or arguments are of unexpected types.
+ */
+function convertLogicalFormToProlog(lfJson, strategyName = 'UnknownStrategy') {
+  const clauses = [];
+  
+  const formatTerm = (term) => {
+    if (!term || typeof term !== 'object') {
+      throw new MCRError(
+        ErrorCodes.INVALID_SIR_STRUCTURE,
+        `Invalid term structure in LF JSON: ${JSON.stringify(term)}`
+      );
+    }
+    
+    // Handle different term types
+    if (term.type === 'predicate') {
+      if (!term.predicate || !Array.isArray(term.args)) {
+        throw new MCRError(
+          ErrorCodes.INVALID_SIR_STRUCTURE,
+          `Invalid predicate structure in LF JSON: ${JSON.stringify(term)}`
+        );
+      }
+      
+      let predicateName = term.predicate;
+      // Basic atom validation/quoting
+      if (!/^[a-z_][a-zA-Z0-9_]*$/.test(predicateName)) {
+        predicateName = `'${predicateName.replace(/'/g, "''")}'`;
+      }
+      
+      const formattedArgs = term.args.map(formatArgument);
+      return `${predicateName}(${formattedArgs.join(',')})`;
+    } else if (term.type === 'variable') {
+      if (!term.name) {
+        throw new MCRError(
+          ErrorCodes.INVALID_SIR_STRUCTURE,
+          `Invalid variable structure in LF JSON: ${JSON.stringify(term)}`
+        );
+      }
+      return term.name;
+    } else if (term.type === 'atom') {
+      if (term.value === undefined) {
+        throw new MCRError(
+          ErrorCodes.INVALID_SIR_STRUCTURE,
+          `Invalid atom structure in LF JSON: ${JSON.stringify(term)}`
+        );
+      }
+      return formatArgument(term.value);
+    } else if (term.type === 'list') {
+      if (!Array.isArray(term.elements)) {
+        throw new MCRError(
+          ErrorCodes.INVALID_SIR_STRUCTURE,
+          `Invalid list structure in LF JSON: ${JSON.stringify(term)}`
+        );
+      }
+      const formattedElements = term.elements.map(formatArgument);
+      return `[${formattedElements.join(',')}]`;
+    } else {
+      throw new MCRError(
+        ErrorCodes.INVALID_SIR_STRUCTURE,
+        `Unknown term type '${term.type}' in LF JSON: ${JSON.stringify(term)}`
+      );
+    }
+  };
+  
+  const formatArgument = (arg) => {
+    if (typeof arg === 'object' && arg !== null) {
+      // It's a structured term, format it recursively
+      return formatTerm(arg);
+    } else if (Array.isArray(arg)) {
+      const formattedListArgs = arg.map(formatArgument).join(',');
+      return `[${formattedListArgs}]`;
+    } else if (typeof arg === 'number') {
+      return arg.toString();
+    } else if (typeof arg !== 'string') {
+      throw new MCRError(
+        ErrorCodes.INVALID_SIR_ARGUMENT,
+        `Argument is not a string, number, object, or array: ${JSON.stringify(arg)}`
+      );
+    }
+    
+    // Handle string arguments
+    if (arg.match(/^[A-Z_][a-zA-Z0-9_]*$/)) return arg; // Variable
+    if (arg.match(/^-?\d+(\.\d+)?$/) && !isNaN(parseFloat(arg))) return arg; // Number as string
+    if (arg.match(/^[a-z_][a-zA-Z0-9_]*$/)) return arg; // Simple atom
+    const escapedArg = arg.replace(/'/g, "''"); // Basic escaping
+    return `'${escapedArg}'`;
+  };
+  
+  const processSingleLfItem = (item) => {
+    if (!item || typeof item !== 'object') {
+      logger.warn(
+        `[${strategyName}] Invalid LF structure for item: ${JSON.stringify(item)}`
+      );
+      return;
+    }
+    
+    if (item.type === 'fact') {
+      if (!item.head) {
+        logger.warn(
+          `[${strategyName}] Fact missing head: ${JSON.stringify(item)}`
+        );
+        return;
+      }
+      
+      let clause = formatTerm(item.head);
+      if (item.isNegative) {
+        clause = `not(${clause})`;
+      }
+      clauses.push(`${clause}.`);
+      
+    } else if (item.type === 'rule') {
+      if (!item.head) {
+        logger.warn(
+          `[${strategyName}] Rule missing head: ${JSON.stringify(item)}`
+        );
+        return;
+      }
+      
+      const headStr = formatTerm(item.head);
+      
+      if (!item.body || !Array.isArray(item.body)) {
+        // Rule with no body (head only)
+        clauses.push(`${headStr}.`);
+      } else {
+        const bodyStr = item.body
+          .map((bodyTerm) => {
+            let term = formatTerm(bodyTerm);
+            if (bodyTerm.isNegative) {
+              term = `not(${term})`;
+            }
+            return term;
+          })
+          .join(', ');
+        clauses.push(`${headStr} :- ${bodyStr}.`);
+      }
+    } else {
+      logger.warn(
+        `[${strategyName}] Unknown LF item type '${item.type}': ${JSON.stringify(item)}`
+      );
+    }
+  };
+  
+  if (Array.isArray(lfJson)) {
+    lfJson.forEach(processSingleLfItem);
+  } else if (typeof lfJson === 'object' && lfJson !== null) {
+    processSingleLfItem(lfJson);
+  } else if (lfJson && Object.keys(lfJson).length > 0) {
+    logger.warn(
+      `[${strategyName}] Unexpected LF JSON format. Expected object with type or array of such objects. Received: ${JSON.stringify(lfJson).substring(0, 200)}`
+    );
+  }
+  
+  return clauses;
+}
+
+/**
  * Converts a Structured Intermediate Representation (SIR) JSON object into Prolog clauses.
  * This function is a core part of strategies that use SIR.
  * @param {object | object[]} sirJson - The SIR JSON data, can be a single SIR object or an array of SIR objects.
@@ -354,6 +514,29 @@ class StrategyExecutor {
             );
             break;
 
+          case 'LF_To_Prolog':
+            if (!node.input_variable) {
+              throw new MCRError(
+                ErrorCodes.INVALID_STRATEGY_NODE,
+                `LF_To_Prolog node ${node.id} missing 'input_variable'.`
+              );
+            }
+            const lfJson = executionState[node.input_variable];
+            if (typeof lfJson !== 'object' || lfJson === null) {
+              throw new MCRError(
+                ErrorCodes.INVALID_NODE_INPUT,
+                `Input for LF_To_Prolog node ${node.id} (variable '${node.input_variable}') is not an object. Found: ${typeof lfJson}`
+              );
+            }
+            output = convertLogicalFormToProlog(
+              lfJson,
+              this.strategy.name || this.strategy.id
+            );
+            logger.debug(
+              `[StrategyExecutor] Node ${node.id}: Logical Form to Prolog conversion completed. Clauses generated: ${output.length}`
+            );
+            break;
+
           case 'Split_String_To_Array':
             if (!node.input_variable) {
               throw new MCRError(
@@ -447,6 +630,106 @@ class StrategyExecutor {
             );
             break;
 
+          case 'Conditional_Router':
+            if (!node.input_variable) {
+              throw new MCRError(
+                ErrorCodes.INVALID_STRATEGY_NODE,
+                `Conditional_Router node ${node.id} missing 'input_variable'.`
+              );
+            }
+            if (!Array.isArray(node.branches)) {
+              throw new MCRError(
+                ErrorCodes.INVALID_STRATEGY_NODE,
+                `Conditional_Router node ${node.id} missing 'branches' array.`
+              );
+            }
+            
+            const inputValue = executionState[node.input_variable];
+            let targetNodeId = null;
+            
+            // Evaluate each branch condition
+            for (const branch of node.branches) {
+              if (!branch.condition || !branch.target) {
+                throw new MCRError(
+                  ErrorCodes.INVALID_STRATEGY_NODE,
+                  `Conditional_Router node ${node.id} has invalid branch: missing 'condition' or 'target'.`
+                );
+              }
+              
+              let conditionMet = false;
+              
+              switch (branch.condition) {
+                case 'property_exists':
+                  if (typeof inputValue === 'object' && inputValue !== null) {
+                    conditionMet = branch.property in inputValue;
+                  }
+                  break;
+                  
+                case 'property_equals':
+                  if (typeof inputValue === 'object' && inputValue !== null) {
+                    conditionMet = inputValue[branch.property] === branch.value;
+                  }
+                  break;
+                  
+                case 'is_string':
+                  conditionMet = typeof inputValue === 'string';
+                  break;
+                  
+                case 'is_object':
+                  conditionMet = typeof inputValue === 'object' && inputValue !== null;
+                  break;
+                  
+                case 'is_array':
+                  conditionMet = Array.isArray(inputValue);
+                  break;
+                  
+                case 'string_contains':
+                  if (typeof inputValue === 'string') {
+                    conditionMet = inputValue.includes(branch.value);
+                  }
+                  break;
+                  
+                case 'array_length_greater_than':
+                  if (Array.isArray(inputValue)) {
+                    conditionMet = inputValue.length > (branch.value || 0);
+                  }
+                  break;
+                  
+                case 'default':
+                  conditionMet = true; // Default branch always matches
+                  break;
+                  
+                default:
+                  logger.warn(
+                    `[StrategyExecutor] Node ${node.id}: Unknown condition type '${branch.condition}'. Skipping.`
+                  );
+                  continue;
+              }
+              
+              if (conditionMet) {
+                targetNodeId = branch.target;
+                logger.debug(
+                  `[StrategyExecutor] Node ${node.id}: Condition '${branch.condition}' met, routing to '${targetNodeId}'.`
+                );
+                break;
+              }
+            }
+            
+            if (!targetNodeId) {
+              throw new MCRError(
+                ErrorCodes.CONDITIONAL_ROUTING_FAILED,
+                `Conditional_Router node ${node.id}: No condition matched and no default branch found.`
+              );
+            }
+            
+            // Store the target node ID in execution state for the routing logic
+            output = targetNodeId;
+            executionState[`${node.id}_target`] = targetNodeId;
+            logger.debug(
+              `[StrategyExecutor] Node ${node.id}: Conditional routing completed. Target: ${targetNodeId}`
+            );
+            break;
+
           default:
             throw new MCRError(
               ErrorCodes.UNKNOWN_NODE_TYPE,
@@ -465,12 +748,24 @@ class StrategyExecutor {
             `[StrategyExecutor] Node ${node.id}: Output not stored in a variable, considered as potential final output. Value: ${JSON.stringify(output)}`
           );
         }
-        const nextNodeIds = this.adjacencyMap.get(currentNodeId) || [];
-        nextNodeIds.forEach((nextNodeId) => {
-          if (!visited.has(nextNodeId) && !queue.includes(nextNodeId)) {
-            queue.push(nextNodeId);
+        // Handle conditional routing
+        if (node.type === 'Conditional_Router') {
+          const targetNodeId = executionState[`${node.id}_target`];
+          if (targetNodeId && !visited.has(targetNodeId) && !queue.includes(targetNodeId)) {
+            queue.push(targetNodeId);
+            logger.debug(
+              `[StrategyExecutor] Conditional routing from ${node.id} to ${targetNodeId}`
+            );
           }
-        });
+        } else {
+          // Standard routing for non-conditional nodes
+          const nextNodeIds = this.adjacencyMap.get(currentNodeId) || [];
+          nextNodeIds.forEach((nextNodeId) => {
+            if (!visited.has(nextNodeId) && !queue.includes(nextNodeId)) {
+              queue.push(nextNodeId);
+            }
+          });
+        }
       } catch (error) {
         logger.error(
           `[StrategyExecutor] Error processing node ${node.id} (Type: ${node.type}) in strategy ${this.strategy.id}: ${error.message}`,

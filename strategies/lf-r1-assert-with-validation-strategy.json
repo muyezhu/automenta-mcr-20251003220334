@@ -1,0 +1,132 @@
+{
+  "id": "LF-R1-Assert-With-Validation",
+  "name": "Logical Form R1 Assertion Strategy with Validation",
+  "description": "A Logical Form strategy that validates the generated LF and retries with error correction if needed.",
+  "result_variable": "prolog_clauses",
+  "nodes": [
+    {
+      "id": "step1_nl_to_lf_llm",
+      "type": "LLM_Call",
+      "prompt_template_name": "NL_TO_LOGICAL_FORM",
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step2_parse_lf_json",
+      "type": "Parse_JSON",
+      "input_variable": "lf_json_string",
+      "output_variable": "lf_json_object"
+    },
+    {
+      "id": "validate_lf_structure",
+      "type": "Conditional_Router",
+      "input_variable": "lf_json_object",
+      "branches": [
+        {
+          "condition": "property_exists",
+          "property": "type",
+          "target": "check_lf_type"
+        },
+        {
+          "condition": "default",
+          "target": "step_retry_lf_generation"
+        }
+      ]
+    },
+    {
+      "id": "check_lf_type",
+      "type": "Conditional_Router",
+      "input_variable": "lf_json_object",
+      "branches": [
+        {
+          "condition": "property_equals",
+          "property": "type",
+          "value": "fact",
+          "target": "validate_fact_structure"
+        },
+        {
+          "condition": "property_equals",
+          "property": "type",
+          "value": "rule",
+          "target": "validate_rule_structure"
+        },
+        {
+          "condition": "default",
+          "target": "step_retry_lf_generation"
+        }
+      ]
+    },
+    {
+      "id": "validate_fact_structure",
+      "type": "Conditional_Router",
+      "input_variable": "lf_json_object",
+      "branches": [
+        {
+          "condition": "property_exists",
+          "property": "head",
+          "target": "step_lf_to_prolog"
+        },
+        {
+          "condition": "default",
+          "target": "step_retry_lf_generation"
+        }
+      ]
+    },
+    {
+      "id": "validate_rule_structure",
+      "type": "Conditional_Router",
+      "input_variable": "lf_json_object",
+      "branches": [
+        {
+          "condition": "property_exists",
+          "property": "head",
+          "target": "step_lf_to_prolog"
+        },
+        {
+          "condition": "default",
+          "target": "step_retry_lf_generation"
+        }
+      ]
+    },
+    {
+      "id": "step_retry_lf_generation",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at converting natural language to Logical Form (LF). The previous attempt failed validation. Please ensure the LF structure is correct.",
+        "user": "The previous LF conversion failed validation. Please convert this natural language to valid LF JSON: {{naturalLanguageText}}\n\nPrevious failed attempt: {{lf_json_string}}\n\nContext:\n- Existing facts: {{existingFacts}}\n- Ontology rules: {{ontologyRules}}\n- Lexicon summary: {{lexiconSummary}}\n\nEnsure the LF has the correct structure with 'type', 'head', and optionally 'body' fields."
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "retry_lf_json_string"
+    },
+    {
+      "id": "step_retry_parse_lf_json",
+      "type": "Parse_JSON",
+      "input_variable": "retry_lf_json_string",
+      "output_variable": "lf_json_object"
+    },
+    {
+      "id": "step_lf_to_prolog",
+      "type": "LF_To_Prolog",
+      "input_variable": "lf_json_object",
+      "output_variable": "prolog_clauses"
+    }
+  ],
+  "edges": [
+    {
+      "from": "step1_nl_to_lf_llm",
+      "to": "step2_parse_lf_json"
+    },
+    {
+      "from": "step2_parse_lf_json",
+      "to": "validate_lf_structure"
+    },
+    {
+      "from": "step_retry_lf_generation",
+      "to": "step_retry_parse_lf_json"
+    },
+    {
+      "from": "step_retry_parse_lf_json",
+      "to": "step_lf_to_prolog"
+    }
+  ]
+}

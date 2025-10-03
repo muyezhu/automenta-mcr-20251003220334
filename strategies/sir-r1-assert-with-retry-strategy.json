@@ -1,0 +1,77 @@
+{
+  "id": "SIR-R1-Assert-With-Retry",
+  "name": "SIR-R1 Assertion Strategy with Error Handling and Retry",
+  "description": "A robust strategy that uses conditional routing to handle SIR parsing errors and retry with modified prompts.",
+  "result_variable": "prolog_clauses",
+  "nodes": [
+    {
+      "id": "step1_nl_to_sir_llm",
+      "type": "LLM_Call",
+      "prompt_template_name": "NL_TO_SIR_ASSERT",
+      "model": "{{llm_model_id}}",
+      "output_variable": "sir_json_string"
+    },
+    {
+      "id": "step2_parse_sir_json",
+      "type": "Parse_JSON",
+      "input_variable": "sir_json_string",
+      "output_variable": "sir_json_object"
+    },
+    {
+      "id": "check_sir_validity",
+      "type": "Conditional_Router",
+      "input_variable": "sir_json_object",
+      "branches": [
+        {
+          "condition": "property_exists",
+          "property": "error",
+          "target": "step_retry_llm"
+        },
+        {
+          "condition": "default",
+          "target": "step_sir_to_prolog"
+        }
+      ]
+    },
+    {
+      "id": "step_retry_llm",
+      "type": "LLM_Call",
+      "prompt_text": {
+        "system": "You are an expert at converting natural language to Structured Intermediate Representation (SIR). The previous attempt failed. Please fix the JSON structure and ensure it follows the SIR format exactly.",
+        "user": "The previous SIR conversion failed. Please convert this natural language to valid SIR JSON: {{naturalLanguageText}}\n\nPrevious failed attempt: {{sir_json_string}}\n\nContext:\n- Existing facts: {{existingFacts}}\n- Ontology rules: {{ontologyRules}}\n- Lexicon summary: {{lexiconSummary}}"
+      },
+      "model": "{{llm_model_id}}",
+      "output_variable": "retry_sir_json_string"
+    },
+    {
+      "id": "step_retry_parse_sir_json",
+      "type": "Parse_JSON",
+      "input_variable": "retry_sir_json_string",
+      "output_variable": "sir_json_object"
+    },
+    {
+      "id": "step_sir_to_prolog",
+      "type": "SIR_To_Prolog",
+      "input_variable": "sir_json_object",
+      "output_variable": "prolog_clauses"
+    }
+  ],
+  "edges": [
+    {
+      "from": "step1_nl_to_sir_llm",
+      "to": "step2_parse_sir_json"
+    },
+    {
+      "from": "step2_parse_sir_json",
+      "to": "check_sir_validity"
+    },
+    {
+      "from": "step_retry_llm",
+      "to": "step_retry_parse_sir_json"
+    },
+    {
+      "from": "step_retry_parse_sir_json",
+      "to": "step_sir_to_prolog"
+    }
+  ]
+}
