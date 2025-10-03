@@ -33,6 +33,8 @@ This combination unlocks possibilities for more robust, explainable, and sophist
 - **🧩 Modularity**: Structured into logical components (Config, Logger, LLM Service, Reasoner Service, API Handlers).
 - **🤖 Extensible LLM Support**: Supports multiple LLM providers (OpenAI, Gemini, Ollama, etc.), selectable via configuration. (Refer to `.env.example` for details).
 - **📚 Dynamic Lexicon Summary**: Automatically builds a lexicon of known predicates (name/arity) from asserted facts within a session. This summary is provided to the LLM during translation to improve consistency and accuracy in generating Prolog facts, rules, and queries. It helps the LLM prefer existing predicates and understand their usage.
+- **🛣️ Dynamic Strategy Graphs**: JSON strategies can now branch at runtime using `Conditional_Router` nodes that inspect execution state and route control flow to different nodes. This enables self-healing prompts, adaptive translation paths, and richer workflows without touching application code.
+- **📄 Logical Form Pipeline**: Strategies can request LLMs to emit structured Logical Form (LF) JSON and convert it directly to Prolog via the `LF_To_Prolog` node—no intermediate SIR step required.
 - **🛡️ Robust Error Handling**: Custom `ApiError` class and centralized error-handling.
 - **✅ Configuration Validation**: Checks for required API keys and settings on startup.
 - **📦 Dependency Management**: Uses `package.json` for Node.js dependencies.

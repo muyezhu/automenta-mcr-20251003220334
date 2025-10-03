@@ -1,0 +1,82 @@
+{
+  "id": "LF-R1-Assert",
+  "name": "Logical Form Assertion Strategy",
+  "description": "Translates natural language into Logical Form JSON and converts it directly into Prolog clauses with conditional self-repair.",
+  "result_variable": "prolog_clauses",
+  "nodes": [
+    {
+      "id": "step_generate_lf",
+      "type": "LLM_Call",
+      "prompt_template_name": "NL_TO_LF_ASSERT",
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_json_string"
+    },
+    {
+      "id": "step_parse_lf_primary",
+      "type": "Parse_JSON",
+      "input_variable": "lf_json_string",
+      "output_variable": "lf_json_object"
+    },
+    {
+      "id": "step_check_lf",
+      "type": "Conditional_Router",
+      "input_variable": "lf_json_object",
+      "branches": [
+        {
+          "condition": "property_exists",
+          "property": "error",
+          "target": "step_retry_llm",
+          "set_variables": [
+            {
+              "name": "lf_error_message",
+              "source": "property",
+              "path": "error"
+            },
+            {
+              "name": "lf_problem_report",
+              "source": "input",
+              "stringify": "pretty"
+            }
+          ]
+        },
+        {
+          "condition": "default",
+          "target": "step_convert_lf"
+        }
+      ]
+    },
+    {
+      "id": "step_convert_lf",
+      "type": "LF_To_Prolog",
+      "input_variable": "lf_json_object",
+      "output_variable": "prolog_clauses"
+    },
+    {
+      "id": "step_retry_llm",
+      "type": "LLM_Call",
+      "prompt_template_name": "REPAIR_LOGICAL_FORM",
+      "model": "{{llm_model_id}}",
+      "output_variable": "lf_retry_json_string"
+    },
+    {
+      "id": "step_retry_parse",
+      "type": "Parse_JSON",
+      "input_variable": "lf_retry_json_string",
+      "output_variable": "lf_retry_json_object"
+    },
+    {
+      "id": "step_retry_convert",
+      "type": "LF_To_Prolog",
+      "input_variable": "lf_retry_json_object",
+      "output_variable": "prolog_clauses"
+    }
+  ],
+  "edges": [
+    { "from": "step_generate_lf", "to": "step_parse_lf_primary" },
+    { "from": "step_parse_lf_primary", "to": "step_check_lf" },
+    { "from": "step_check_lf", "to": "step_convert_lf" },
+    { "from": "step_check_lf", "to": "step_retry_llm" },
+    { "from": "step_retry_llm", "to": "step_retry_parse" },
+    { "from": "step_retry_parse", "to": "step_retry_convert" }
+  ]
+}
